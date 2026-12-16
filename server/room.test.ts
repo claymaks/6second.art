@@ -74,14 +74,40 @@ describe('room', () => {
     expect(() => r.vote(ga, a.id, 1, true)).toThrow(/own guess/);
     const others = r.order.filter((id) => id !== ga);
     for (const id of others) r.vote(id, a.id, 1, true);
-    r.finish(a.id);
+    for (const id of r.order) r.done(id);
     expect(r.phase).toBe('end');
-    expect(r.players.get(ga)!.score).toBe(2);
-    expect(r.players.get(ga)!.total).toBe(2);
+    // the guesser and the drawer both score
+    expect(r.players.get(ga)!.last!.guess).toBe(2);
+    expect(r.players.get(a.id)!.last!.draw).toBe(2);
+    expect(r.view(a.id).final).toBe(false);
+    expect(() => r.start(a.id)).toThrow(/already/);
 
-    r.start(a.id);
+    // the next round deals itself after the scoreboard
+    vi.advanceTimersByTime(60_000);
+    expect(r.phase).toBe('deal');
     expect(r.round).toBe(2);
-    expect(r.players.get(ga)!.total).toBe(2);
+    expect(r.players.get(ga)!.history).toHaveLength(1);
+  });
+
+  it('closes voting on a timer and ends the game after the last round', () => {
+    const { r, a, b, c } = threeUp();
+    r.setSettings(a.id, { rounds: 3, secs: 30 });
+    r.start(a.id);
+    for (let round = 1; round <= 3; round++) {
+      for (const p of [a, b, c]) r.ready(p.id);
+      vi.advanceTimersByTime(30_000 + GRACE_MS);
+      vi.advanceTimersByTime(30_000 + GRACE_MS);
+      expect(r.phase).toBe('reveal');
+      vi.advanceTimersByTime(30_000 + GRACE_MS);
+      expect(r.phase).toBe('end');
+      if (round < 3) vi.advanceTimersByTime(60_000);
+    }
+    expect(r.final).toBe(true);
+    vi.advanceTimersByTime(600_000);
+    expect(r.phase).toBe('end');
+    r.start(a.id);
+    expect(r.round).toBe(1);
+    expect(r.players.get(a.id)!.history).toHaveLength(0);
   });
 
   it('skips disconnected players and hands off host', () => {

@@ -145,14 +145,13 @@ wss.on('connection', (ws) => {
           room = null;
           me = '';
           break;
-        case 'settings': r.setSettings(me, { secs: m.secs, cats: m.cats }); break;
+        case 'settings': r.setSettings(me, { secs: m.secs, cats: m.cats, rounds: m.rounds }); break;
         case 'start': r.start(me); break;
         case 'ready': r.ready(me); break;
         case 'drawing': r.drawing(me, m.n, m.png); break;
         case 'done': r.done(me); break;
         case 'guess': r.guess(me, m.n, m.text); break;
         case 'vote': r.vote(me, m.owner, m.n, m.v); break;
-        case 'finish': r.finish(me); break;
       }
     } catch (e) {
       if (e instanceof GameError) send(ws, { t: 'error', msg: e.message, fatal: e.fatal });

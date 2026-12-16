@@ -1,10 +1,14 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import type { Phase } from '../shared/protocol';
-import { DealLeft, DealRight, DrawLeft, DrawRight, EndLeft, EndRight, GuessLeft, GuessRight, RevealLeft, RevealRight, SitOut, useReveal, useRound, type Round } from './Game';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { VOTE_SECS, type Phase } from '../shared/protocol';
+import { isMuted, ringAlarm, setMuted, unlockAudio } from './alarm';
+import { BANNER_MS, Scoreboard } from './Scoreboard';
+import { DealLeft, DealRight, DrawLeft, DrawRight, EndRight, GuessLeft, GuessRight, RevealLeft, RevealRight, SitOut, useReveal, useRound, type Round } from './Game';
 import { Cover, JoinPage, PracticePage } from './Home';
 import { useNet, roomFromUrl, type Net } from './net';
 import { C, HAND, PH, PW, TEXT, dots } from './theme';
-import { Btn, TimerBar } from './ui';
+import { Btn, Lettering, TimerBar, useLeft } from './ui';
+
+unlockAudio();
 
 const PHASES: [Phase, string][] = [['deal', 'Deal'], ['draw', 'Draw'], ['guess', 'Guess'], ['reveal', 'Compare & vote'], ['end', 'Scores']];
 const NARROW_W = PW + 20;
@@ -53,6 +57,7 @@ export default function App() {
         : <div style={{ width: 1280 * s, height: 800 * s, margin: '0 auto', position: 'relative', overflow: 'hidden' }}>
             <div style={{ position: 'absolute', left: 0, top: 0, width: 1280, height: 800, transform: `scale(${s})`, transformOrigin: '0 0', fontFamily: TEXT, color: C.ink }}>{body}</div>
           </div>}
+      <TimesUp net={net} scale={s} />
       <Toast net={net} />
     </div>
   );
@@ -70,7 +75,7 @@ function InGame({ net, narrow }: { net: Net; narrow: boolean }) {
   else if (v.phase === 'draw') { L = <DrawLeft r={r} />; R = <DrawRight r={r} />; first = 'R'; }
   else if (v.phase === 'guess') { L = <GuessLeft r={r} />; R = <GuessRight r={r} />; first = 'R'; }
   else if (v.phase === 'reveal') { L = <RevealLeft v={v} net={net} s={rv} />; R = <RevealRight v={v} net={net} s={rv} />; }
-  else { L = <EndLeft v={v} />; R = <EndRight v={v} net={net} />; }
+  else { L = <Scoreboard v={v} />; R = <EndRight v={v} net={net} />; }
   const bar = <TopBar net={net} route={v.phase} open r={r} narrow={narrow} />;
   if (narrow) return <NarrowBook open bar={bar} pages={first === 'L' ? [L, R] : [R, L]} />;
   return <WideBook open route={v.phase} L={L} R={R} bar={bar} />;
@@ -79,7 +84,7 @@ function InGame({ net, narrow }: { net: Net; narrow: boolean }) {
 function TopBar({ net, route, open, close, r, narrow }: { net: Net; route: Phase | 'home'; open: boolean; close?: () => void; r?: Round; narrow?: boolean }) {
   const v = net.view;
   const inGame = route !== 'home';
-  const timed = r && (route === 'draw' || route === 'guess') && v?.deadline;
+  const timed = r && (route === 'draw' || route === 'guess' || route === 'reveal') && v?.deadline;
   const me = v?.players.find((p) => p.id === v.me);
   return (
     <div style={{ display: 'flex', gap: 12, alignItems: 'center', minHeight: 36, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -87,13 +92,15 @@ function TopBar({ net, route, open, close, r, narrow }: { net: Net; route: Phase
         {PHASES.map(([k, l]) => <span key={k} style={{ fontFamily: HAND, fontSize: 19, padding: '1px 12px', borderRadius: 999, border: `2px solid ${C.ink}`, background: k === route ? C.red : '#fff', color: k === route ? '#fff' : C.ink }}>{l}</span>)}
       </div>}
       <div style={{ flex: 1, display: 'flex', justifyContent: 'center', minWidth: 0 }}>
-        {timed && <div style={{ background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 999, padding: '2px 16px' }}><TimerBar left={r.left} total={v!.settings.secs} width={narrow ? 260 : 300} /></div>}
+        {timed && <div style={{ background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 999, padding: '2px 16px' }}><TimerBar left={r.left} total={route === 'reveal' ? VOTE_SECS : v!.settings.secs} width={narrow ? 260 : 300} /></div>}
       </div>
       {timed && me?.active && (me.done
         ? <span style={{ fontFamily: HAND, fontSize: 19, background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 999, padding: '1px 12px' }}>Done · waiting</span>
-        : <Btn style={{ fontSize: 18, padding: '2px 12px' }} disabled={r.timeUp} onClick={r.done}>I'm done</Btn>)}
+        : <Btn style={{ fontSize: 18, padding: '2px 12px' }} disabled={r.timeUp} onClick={r.done}>{route === 'reveal' ? 'Done voting' : "I'm done"}</Btn>)}
       {net.status !== 'open' && (v || net.status === 'offline') && <span style={{ fontFamily: HAND, fontSize: 18, background: C.lred, border: `2px solid ${C.ink}`, borderRadius: 999, padding: '1px 12px' }}>Reconnecting…</span>}
+      {v && inGame && <span style={{ fontFamily: HAND, fontSize: 19, background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 999, padding: '1px 12px' }}>Round {v.round}/{v.settings.rounds}</span>}
       {v && <span style={{ fontFamily: HAND, fontSize: 19, background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 999, padding: '1px 12px', letterSpacing: '.06em' }}>{v.code}</span>}
+      {v && <MuteBtn />}
       {!inGame && open && close && <Btn bg="#fff" style={{ fontSize: 20, padding: '2px 14px' }} onClick={close}>Close book</Btn>}
       {!inGame && <Nav />}
     </div>
@@ -153,4 +160,60 @@ function Toast({ net }: { net: Net }) {
   }, [show, net.error, net.clearError]);
   if (!show) return null;
   return <div role="alert" style={{ position: 'fixed', left: '50%', bottom: 20, transform: 'translateX(-50%)', background: C.ink, color: '#fff', fontFamily: HAND, fontSize: 20, padding: '6px 18px', borderRadius: 12, zIndex: 20 }}>{net.error}</div>;
+}
+
+function MuteBtn() {
+  const [m, setM] = useState(isMuted);
+  return (
+    <button aria-label={m ? 'Turn sound on' : 'Turn sound off'} aria-pressed={m} onClick={() => { setMuted(!m); setM(!m); }}
+      style={{ width: 34, height: 30, border: `2px solid ${C.ink}`, borderRadius: 999, background: '#fff', cursor: 'pointer', padding: 0, display: 'grid', placeItems: 'center' }}>
+      <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true"><path d="M1 5h4l5-4v14l-5-4H1z" fill={C.ink} />{m ? <path d="M12 5l5 6M17 5l-5 6" stroke={C.ink} strokeWidth="2" /> : <path d="M12.5 4.5q3 3.5 0 7M14.5 2.5q5 5.5 0 11" fill="none" stroke={C.ink} strokeWidth="1.8" />}</svg>
+    </button>
+  );
+}
+
+const TIMED: Phase[] = ['draw', 'guess', 'reveal'];
+
+/** A big "Time's up!" card drops in with an alarm when a timer runs out, or when everyone finishes early. */
+function TimesUp({ net, scale }: { net: Net; scale: number }) {
+  const v = net.view;
+  const [show, setShow] = useState<{ text: string; id: number } | null>(null);
+  const fired = useRef('');
+  const prev = useRef<{ key: string; phase: Phase } | null>(null);
+  const timed = v && TIMED.includes(v.phase) ? v.deadline : null;
+  const left = useLeft(timed, net.now);
+  const key = v ? `${v.code}:${v.round}:${v.phase}` : '';
+  const fire = (k: string, text: string) => {
+    if (fired.current === k) return;
+    fired.current = k;
+    setShow({ text, id: Date.now() });
+    ringAlarm();
+  };
+  useEffect(() => {
+    if (timed !== null && left === 0) fire(key, "Time's up!");
+  }, [timed !== null && left === 0, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = v ? { key, phase: v.phase } : null;
+    if (p && v && p.key !== key && TIMED.includes(p.phase) && v.phase !== 'lobby') fire(p.key, 'Pencils down!');
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!show) return;
+    const id = setTimeout(() => setShow(null), BANNER_MS - 200);
+    return () => clearTimeout(id);
+  }, [show]);
+  if (!show) return null;
+  return (
+    <div role="alert" style={{ position: 'fixed', inset: 0, zIndex: 30, pointerEvents: 'none', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', background: 'rgba(20,20,20,.12)', animation: `tu-fade ${BANNER_MS - 200}ms both` }}>
+      <div key={show.id} style={{ marginTop: 120 * scale, background: C.red, border: `${Math.max(2, 3 * scale)}px solid ${C.ink}`, borderRadius: 28 * scale, padding: `${16 * scale}px ${48 * scale}px ${24 * scale}px`, boxShadow: `${10 * scale}px ${10 * scale}px 0 ${C.ink}`, animation: `tu-drop ${BANNER_MS - 200}ms both`, textAlign: 'center' }}>
+        <div style={{ fontSize: 70 * scale, lineHeight: 1, animation: 'tu-ring .09s linear 14 alternate' }} aria-hidden="true">⏰</div>
+        <Lettering text={show.text} size={110 * scale} />
+      </div>
+      <style>{`
+        @keyframes tu-drop{0%{transform:translateY(-140%) rotate(-4deg)}14%{transform:translateY(10%) rotate(2deg)}22%{transform:translateY(-3%) rotate(-1deg)}28%,84%{transform:none}100%{transform:translateY(-140%) rotate(3deg)}}
+        @keyframes tu-fade{0%,100%{opacity:0}10%,86%{opacity:1}}
+        @keyframes tu-ring{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}
+      `}</style>
+    </div>
+  );
 }

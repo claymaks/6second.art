@@ -21,10 +21,11 @@ Or with Docker: `docker build -t 6second . && docker run -p 8787:8787 6second`. 
 
 ## Rules as implemented
 
-- 2 to 8 players. The host picks the timer (30/60/90s) and the categories, and starts each round.
+- 2 to 8 players. The host picks the timer (30/60/90s), the number of rounds (3/5/10) and the categories, then starts the game. Every later round deals itself.
 - Deal: each player gets a different category when there are enough. Drawing starts once everyone connected is ready.
 - Draw: one timer for all 10 items. Drawings upload as you move between items. Everyone can finish early.
 - Guess: seats form a circle and each player guesses the previous player's drawings, seeing the card's category as a hint.
-- Compare & vote: an exact guess scores 1 (case, spaces, punctuation, "a/the" and plurals don't matter). Any other guess scores 1 if a strict majority of the players who voted said it was close enough; a tie or no votes is 0. The guesser can't vote on their own guesses. The host opens the scores.
-- Scores: the guesser gets the points. Totals carry across rounds in the same room.
+- Compare & vote: 30 seconds (or until everyone's done) to vote on close calls. An exact guess scores (case, spaces, punctuation, "a/the" and plurals don't matter). Any other guess scores if a strict majority of the players who voted said it was close enough; a tie or no votes doesn't. The guesser can't vote on their own guesses.
+- Every item that scores is worth 1 point to the guesser and 1 point to the drawer.
+- When any timer runs out, a "Time's up!" card drops in with an alarm (there's a mute button). After voting, the scoreboard adds each player's new guess and draw points one by one, then reshuffles into the new order, and the next round deals itself about 15 seconds later. After the last round the host can start a new game.
 - Reload or drop your connection and you rejoin your seat (the seat is remembered in the browser). People who join mid-round sit out until the next one.

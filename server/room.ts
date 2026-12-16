@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CATS, catByTitle, type Category } from '../shared/categories.js';
-import { ITEMS, MAX_PLAYERS, SECS, type Phase, type Pics, type Result, type Settings, type View } from '../shared/protocol.js';
+import { ITEMS, MAX_PLAYERS, ROUNDS, SECS, VOTE_SECS, scoreboardSecs, type Phase, type RoundPoints, type Pics, type Result, type Settings, type View } from '../shared/protocol.js';
 import { cardPoints, type Votes } from '../shared/scoring.js';
 
 /** Extra time after a deadline for the last drawings and guesses to arrive. */
@@ -22,7 +22,8 @@ export interface Player {
   lastCat: string | null;
   pics: Pics;
   guesses: string[];
-  score: number;
+  last: RoundPoints | null;
+  history: RoundPoints[];
   total: number;
 }
 
@@ -52,7 +53,7 @@ export class Room {
   hostId = '';
   phase: Phase = 'lobby';
   round = 0;
-  settings: Settings = { secs: 60, cats: CATS.slice(0, 5).map((c) => c.t) };
+  settings: Settings = { secs: 60, cats: CATS.slice(0, 5).map((c) => c.t), rounds: 3 };
   players = new Map<string, Player>();
   /** seating order for this round; each player guesses the drawings of the one before them */
   order: string[] = [];
@@ -75,7 +76,7 @@ export class Room {
       id, token: randomUUID(), name,
       color: COLORS.find((c) => !used.has(c)) ?? COLORS[this.players.size % COLORS.length],
       connected: true, gone: false, active: this.phase === 'lobby', ready: false, done: false,
-      card: null, lastCat: null, pics: Array(ITEMS).fill(null), guesses: Array(ITEMS).fill(''), score: 0, total: 0,
+      card: null, lastCat: null, pics: Array(ITEMS).fill(null), guesses: Array(ITEMS).fill(''), last: null, history: [], total: 0,
     };
     this.players.set(p.id, p);
     if (!this.hostId || !this.players.get(this.hostId)?.connected) this.hostId = p.id;
@@ -130,20 +131,42 @@ export class Room {
     if (id !== this.hostId) throw new GameError('Only the host can do that');
   }
 
+  /** between games: in the lobby, or on the final scoreboard */
+  get final() {
+    return this.phase === 'end' && this.round >= this.settings.rounds;
+  }
+  private betweenGames = () => this.phase === 'lobby' || this.final;
+
   setSettings(id: string, s: Partial<Settings>) {
     this.host(id);
-    if (this.phase !== 'lobby' && this.phase !== 'end') throw new GameError('Change settings between rounds');
+    if (!this.betweenGames()) throw new GameError('Change settings between games');
     if (s.secs !== undefined && (SECS as readonly number[]).includes(s.secs)) this.settings.secs = s.secs;
+    if (s.rounds !== undefined && (ROUNDS as readonly number[]).includes(s.rounds)) this.settings.rounds = s.rounds;
     if (s.cats) this.settings.cats = [...new Set(s.cats.filter((t) => catByTitle(t)))];
     this.hooks.changed(this);
   }
 
+  /** host starts a new game; later rounds deal themselves */
   start(id: string) {
     this.host(id);
-    if (this.phase !== 'lobby' && this.phase !== 'end') throw new GameError('A round is already going');
+    if (!this.betweenGames()) throw new GameError('A game is already going');
+    if (this.connected().length < 2) throw new GameError('You need at least 2 players');
+    this.round = 0;
+    for (const p of this.players.values()) {
+      p.total = 0;
+      p.history = [];
+      p.last = null;
+    }
+    this.deal();
+  }
+
+  private deal() {
     for (const p of [...this.players.values()]) if (p.gone) this.players.delete(p.id);
     const seated = this.connected();
-    if (seated.length < 2) throw new GameError('You need at least 2 players');
+    if (seated.length < 2) {
+      this.order = [];
+      return this.setPhase('lobby', null);
+    }
     const pool = this.settings.cats.length ? this.settings.cats : CATS.map((c) => c.t);
     let deck = shuffle(pool);
     for (const p of this.players.values()) {
@@ -151,7 +174,7 @@ export class Room {
       p.ready = p.done = false;
       p.pics = Array(ITEMS).fill(null);
       p.guesses = Array(ITEMS).fill('');
-      p.score = 0;
+      p.last = null;
       p.card = null;
     }
     this.order = shuffle(seated.map((p) => p.id));
@@ -169,15 +192,22 @@ export class Room {
     this.setPhase('deal', null);
   }
 
-  finish(id: string) {
-    this.host(id);
-    if (this.phase !== 'reveal') throw new GameError('Nothing to finish');
+  /** votes are in (or time's up): score the round. The guesser and the drawer each get a point per item that scored. */
+  private toEnd() {
+    if (this.phase !== 'reveal') return;
+    for (const p of this.players.values()) p.last = { guess: 0, draw: 0 };
     for (const r of this.results()) {
-      const g = this.players.get(r.guesser)!;
-      g.score = cardPoints(r.items, r.guesses, r.votes);
-      g.total += g.score;
+      const pts = cardPoints(r.items, r.guesses, r.votes);
+      this.players.get(r.guesser)!.last!.guess += pts;
+      this.players.get(r.owner)!.last!.draw += pts;
     }
-    this.setPhase('end', null);
+    for (const id of this.order) {
+      const p = this.players.get(id)!;
+      p.history.push(p.last!);
+      p.total += p.last!.guess + p.last!.draw;
+    }
+    const last = this.round >= this.settings.rounds;
+    this.setPhase('end', last ? null : scoreboardSecs(this.order.length));
   }
 
   // ---------- player actions ----------
@@ -204,7 +234,7 @@ export class Room {
   }
 
   done(id: string) {
-    if (this.phase !== 'draw' && this.phase !== 'guess') return;
+    if (this.phase !== 'draw' && this.phase !== 'guess' && this.phase !== 'reveal') return;
     this.seat(id).done = true;
     this.checkAdvance();
     this.hooks.changed(this);
@@ -245,10 +275,8 @@ export class Room {
     this.phase = phase;
     for (const p of this.players.values()) p.done = false;
     this.deadline = secs === null ? null : this.now() + secs * 1000;
-    if (secs !== null) {
-      const next = phase === 'draw' ? () => this.toGuess() : () => this.toReveal();
-      this.timer = setTimeout(next, secs * 1000 + GRACE_MS);
-    }
+    const next = { draw: () => this.toGuess(), guess: () => this.toReveal(), reveal: () => this.toEnd(), end: () => this.phase === 'end' && this.deal() }[phase as string];
+    if (secs !== null && next) this.timer = setTimeout(next, secs * 1000 + (phase === 'end' ? 0 : GRACE_MS));
     this.hooks.changed(this);
     if (phase === 'guess' || phase === 'reveal') for (const p of this.connected()) this.hooks.pushPics(this, p.id);
   }
@@ -257,7 +285,7 @@ export class Room {
     if (this.phase === 'draw') this.setPhase('guess', this.settings.secs);
   }
   private toReveal() {
-    if (this.phase === 'guess') this.setPhase('reveal', null);
+    if (this.phase === 'guess') this.setPhase('reveal', VOTE_SECS);
   }
 
   private checkAdvance() {
@@ -266,6 +294,7 @@ export class Room {
     if (this.phase === 'deal' && seated.every((p) => p.ready)) this.setPhase('draw', this.settings.secs);
     else if (this.phase === 'draw' && seated.every((p) => p.done)) this.toGuess();
     else if (this.phase === 'guess' && seated.every((p) => p.done)) this.toReveal();
+    else if (this.phase === 'reveal' && seated.every((p) => p.done)) this.toEnd();
   }
 
   dispose() {
@@ -298,12 +327,12 @@ export class Room {
   view(id: string): View {
     const me = this.players.get(id);
     const v: View = {
-      code: this.code, me: id, hostId: this.hostId, phase: this.phase, round: this.round,
+      code: this.code, me: id, hostId: this.hostId, phase: this.phase, round: this.round, final: this.final,
       settings: this.settings, deadline: this.deadline,
       players: [...this.players.values()].filter((p) => !p.gone || this.order.includes(p.id)).map((p) => ({
         id: p.id, name: p.name, color: p.color, connected: p.connected, gone: p.gone, active: this.order.includes(p.id) && this.phase !== 'lobby',
         ready: p.ready, done: p.done, drawn: p.pics.filter(Boolean).length, guessed: p.guesses.filter((g) => g.trim()).length,
-        score: p.score, total: p.total,
+        last: p.last, history: p.history, total: p.total,
       })),
     };
     if (me && me.card && this.phase !== 'lobby' && this.order.includes(id)) {

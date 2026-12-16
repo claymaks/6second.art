@@ -300,7 +300,6 @@ export function RevealRight({ v, net, s }: { v: View; net: Net; s: RevealState }
   const canVote = x.guesser !== v.me && who(v, v.me).active;
   const open = canVote ? vs.filter((y, n) => y.kind === 'vote' && x.votes[n]?.[v.me] === undefined).length : 0;
   const vote = (n: number, val: boolean | null) => net.send({ t: 'vote', owner: x.owner, n, v: val });
-  const host = v.hostId === v.me;
   const chip = (bg: string, children: ReactNode, onClick?: () => void) => (
     <span role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined} onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined}
       title={onClick ? 'Change your vote' : undefined}
@@ -337,49 +336,13 @@ export function RevealRight({ v, net, s }: { v: View; net: Net; s: RevealState }
         })}
       </div>
       <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'flex-end', gap: 12, alignItems: 'center' }}>
-        {host
-          ? <>{open > 0 && <span style={{ fontSize: 17, color: '#555' }}>Vote on the close calls, or</span>}<Btn big bg={C.red} color="#fff" onClick={() => net.send({ t: 'finish' })}>See scores</Btn></>
-          : <span style={{ fontFamily: HAND, fontSize: 22 }}>{nameOf(v, v.hostId)} opens the scores when everyone's voted</span>}
+        <span style={{ fontFamily: HAND, fontSize: 21, color: '#444' }}>Scores come up when the timer runs out or everyone's done</span>
       </div>
     </div>
   );
 }
 
 // ---------- end ----------
-export function EndLeft({ v }: { v: View }) {
-  const list = seated(v).slice().sort((a, b) => b.score - a.score || b.total - a.total);
-  const top = list[0]?.score ?? 0;
-  const podium = [list[1], list[0], list[2]];
-  const hs = [170, 230, 130];
-  const rest = list.slice(3);
-  return (
-    <div style={{ ...leftPaper, display: 'flex', flexDirection: 'column' }}>
-      <PageHead kicker={`Round ${v.round} · scores`} title={list.filter((x) => x.score === top).map((x) => (x.id === v.me ? 'You win!' : `${x.name} wins!`)).join(' ')} />
-      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 14, height: rest.length > 2 ? 320 : 360, marginTop: 10 }}>
-        {podium.map((x, k) => x && (
-          <div key={x.id} style={{ textAlign: 'center', width: 140 }}>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 8 }}><Avatar p={x} size={k === 1 ? 70 : 56} /></div>
-            <div style={{ fontFamily: HAND, fontSize: 22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.id === v.me ? 'You' : x.name}</div>
-            <div style={{ height: hs[k], background: [C.lred, C.yellow, C.blue][k], border: `2px solid ${C.ink}`, borderRadius: '12px 12px 0 0', display: 'grid', placeItems: 'center' }}><Lettering text={String(x.score)} size={k === 1 ? 66 : 50} /></div>
-          </div>
-        ))}
-      </div>
-      <div style={{ borderTop: `2px solid ${C.ink}` }} />
-      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {rest.map((x, k) => (
-          <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 12, fontFamily: HAND, fontSize: 22 }}>
-            {k + 4}th <Avatar p={x} size={30} /> {x.id === v.me ? 'You' : x.name} · {x.score}
-          </div>
-        ))}
-      </div>
-      <div style={{ fontSize: 17, color: '#555', marginTop: 'auto' }}>
-        {v.round > 1 && <>Running totals: {list.slice().sort((a, b) => b.total - a.total).map((x) => `${x.id === v.me ? 'You' : x.name} ${x.total}`).join(' · ')}<br /></>}
-        One point per exact guess, or per close guess most players voted yes on.
-      </div>
-    </div>
-  );
-}
-
 export function EndRight({ v, net }: { v: View; net: Net }) {
   const results = v.results ?? [];
   const fav = useMemo(() => {
@@ -418,12 +381,19 @@ export function EndRight({ v, net }: { v: View; net: Net }) {
         </div>
       </>}
       <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {host
-          ? <Btn big bg={C.red} color="#fff" onClick={() => net.send({ t: 'start' })}>Play again, same room</Btn>
-          : <div style={{ fontFamily: HAND, fontSize: 22, textAlign: 'center' }}>Waiting for {nameOf(v, v.hostId)} to deal again…</div>}
+        {!v.final
+          ? <NextIn v={v} net={net} />
+          : host
+            ? <Btn big bg={C.red} color="#fff" onClick={() => net.send({ t: 'start' })}>New game, same room</Btn>
+            : <div style={{ fontFamily: HAND, fontSize: 22, textAlign: 'center' }}>Waiting for {nameOf(v, v.hostId)} to start a new game…</div>}
         <Btn big bg="#fff" onClick={net.leave}>Leave the room</Btn>
       </div>
     </div>
   );
 }
 
+
+function NextIn({ v, net }: { v: View; net: Net }) {
+  const left = useLeft(v.deadline, net.now);
+  return <div style={{ fontFamily: HAND, fontSize: 24, textAlign: 'center' }}>Round {v.round + 1} of {v.settings.rounds} deals in {Math.ceil(left)}s</div>;
+}

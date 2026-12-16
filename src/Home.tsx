@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CATS } from '../shared/categories';
-import { MAX_PLAYERS, SECS, type View } from '../shared/protocol';
+import { MAX_PLAYERS, ROUNDS, SECS, type View } from '../shared/protocol';
 import type { Net } from './net';
 import { roomFromUrl } from './net';
 import { C, HAND, dots, field, leftPaper, paper, rightPaper } from './theme';
@@ -28,7 +28,7 @@ const STEPS = [
   { t: 'Get a card', d: 'Everyone gets one, face down', c: C.blue },
   { t: 'Draw 10 things', d: 'One timer for the whole card', c: C.yellow },
   { t: 'Swap and guess', d: "Same time to guess a friend's drawings", c: C.lred },
-  { t: 'Compare and vote', d: 'Side by side. Close calls get a vote', c: C.blue },
+  { t: 'Compare and vote', d: 'Close calls get a vote. Points to guesser and drawer', c: C.blue },
 ];
 
 const NAME_KEY = 'sixsecond.name';
@@ -71,10 +71,11 @@ function RoomCard({ v, net }: { v: View; net: Net }) {
       else { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1600); }
     } catch { /* dismissed */ }
   };
-  const seg = (s: number) => (
-    <button key={s} disabled={!host} aria-pressed={v.settings.secs === s} onClick={() => net.send({ t: 'settings', secs: s })}
-      style={{ fontFamily: HAND, fontSize: 21, padding: '3px 16px', border: 0, borderRight: s !== 90 ? `2px solid ${C.ink}` : 0, background: v.settings.secs === s ? C.red : '#fff', color: v.settings.secs === s ? '#fff' : C.ink, cursor: host ? 'pointer' : 'default' }}>{s}s</button>
+  const seg = (on: boolean, last: boolean, label: string, pick: () => void) => (
+    <button key={label} disabled={!host} aria-pressed={on} onClick={pick}
+      style={{ fontFamily: HAND, fontSize: 21, padding: '3px 12px', border: 0, borderRight: last ? 0 : `2px solid ${C.ink}`, background: on ? C.red : '#fff', color: on ? '#fff' : C.ink, cursor: host ? 'pointer' : 'default' }}>{label}</button>
   );
+  const segs = (children: ReactNode) => <div style={{ display: 'flex', border: `2px solid ${C.ink}`, borderRadius: 10, overflow: 'hidden' }}>{children}</div>;
   const togg = (t: string) => net.send({ t: 'settings', cats: v.settings.cats.includes(t) ? v.settings.cats.filter((x) => x !== t) : [...v.settings.cats, t] });
   return (
     <div style={{ background: C.yellow, border: `2px solid ${C.ink}`, borderRadius: 18, padding: '14px 16px', boxShadow: '5px 5px 0 #141414' }}>
@@ -93,8 +94,9 @@ function RoomCard({ v, net }: { v: View; net: Net }) {
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
         <span style={{ fontFamily: HAND, fontSize: 21 }}>Timer</span>
-        <div style={{ display: 'flex', border: `2px solid ${C.ink}`, borderRadius: 10, overflow: 'hidden' }}>{SECS.map(seg)}</div>
-        {!host && <span style={{ fontSize: 16, color: '#6b5d36' }}>{hostName} picks the settings</span>}
+        {segs(SECS.map((x, k) => seg(v.settings.secs === x, k === SECS.length - 1, `${x}s`, () => net.send({ t: 'settings', secs: x }))))}
+        <span style={{ fontFamily: HAND, fontSize: 21, marginLeft: 6 }}>Rounds</span>
+        {segs(ROUNDS.map((x, k) => seg(v.settings.rounds === x, k === ROUNDS.length - 1, String(x), () => net.send({ t: 'settings', rounds: x }))))}
       </div>
       <div style={{ fontFamily: HAND, fontSize: 21, marginBottom: 4 }}>Categories</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 12 }}>
@@ -105,10 +107,10 @@ function RoomCard({ v, net }: { v: View; net: Net }) {
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
         {host
-          ? <Btn bg={C.red} color="#fff" style={{ fontSize: 28 }} disabled={live.filter((p) => p.connected).length < 2} onClick={() => net.send({ t: 'start' })}>Start round</Btn>
+          ? <Btn bg={C.red} color="#fff" style={{ fontSize: 28 }} disabled={live.filter((p) => p.connected).length < 2} onClick={() => net.send({ t: 'start' })}>Start game</Btn>
           : <span style={{ fontFamily: HAND, fontSize: 22 }}>Waiting for {hostName} to start…</span>}
         <span style={{ fontFamily: HAND, fontSize: 20 }}>
-          {live.length < 2 ? 'Need 2+ players' : `${live.length}/${MAX_PLAYERS} players · ${v.settings.cats.length || 'all'} categories`}
+          {live.length < 2 ? 'Need 2+ players' : host ? `${live.length}/${MAX_PLAYERS} players · ${v.settings.cats.length || 'all'} categories` : `${hostName} picks the settings`}
         </span>
       </div>
     </div>
